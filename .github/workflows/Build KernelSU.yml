@@ -526,8 +526,9 @@ jobs:
               EXTRA_PATCHES=""
               ;;
             android12-5.10)
-              # 5.10 GKI 的槽 1 被 ANDROID_KABI_USE(1, pf_io_worker) 占用，可用槽为 6/7/8
-              SYSVIPC_CANDIDATES="fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+              # 5.10 实测结论：WildKernels 的 bypass 方案（__GENKSYMS__ 守卫，KMI CRC 不变）在 Ace Pro 上可开机；
+              # 槽位方案 6_7_8 理论布局零变化，但真机刷入不开机，故 5.10 一律优先 bypass。
+              SYSVIPC_CANDIDATES="fix_sysvipc_kabi_bypass_a16-6.12_below.patch fix_sysvipc_kabi_6_7_8.patch"
               EXTRA_PATCHES="fix_abi_padding_for_posix_mqueue.patch"
               ;;
             android13-5.15|android14-6.1|android15-6.6|android14-6.6)
