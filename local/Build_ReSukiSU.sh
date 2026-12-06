@@ -151,7 +151,7 @@ fi
 
 echo "⚡ 正在配置 ReSukiSU..."
 cd kernel_platform
-curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
+curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
 cd KernelSU
 KSU_VERSION_COUNT=$(git rev-list --count main)

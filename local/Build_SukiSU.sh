@@ -151,7 +151,7 @@ fi
 
 echo "⚡ 正在配置 SukiSU Ultra..."
 cd kernel_platform
-curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/builtin/kernel/setup.sh" | bash -s builtin
+curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/builtin/kernel/setup.sh" | bash -s builtin
 
 cd KernelSU
 KSU_VERSION_COUNT=$(git rev-list --count main)
