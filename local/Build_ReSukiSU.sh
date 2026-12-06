@@ -163,7 +163,8 @@ cd ../..
 echo "🔧 正在克隆所需补丁..."
 if [ "$SUSFS" = "On" ]; then
   git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-${ANDROID_VERSION}-${KERNEL_VERSION}
-  git -C susfs4ksu checkout ec785f47d49f7b3871ca9356f450411020af7017   # 钉到 9/1 已知良好版
+  # 2026-12-05 版：ReSukiSU 依赖 CMD_SUSFS_SET_SUS_PATH_UID_FILTER 等新命令，9/1 版没有
+  git -C susfs4ksu checkout 088fd87d11809bc732c9d3d11f16b05af2c26b85
 fi
 git clone https://github.com/Xiaomichael/kernel_patches.git
 git clone https://github.com/ShirkNeko/SukiSU_patch.git
