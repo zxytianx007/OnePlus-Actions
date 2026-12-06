@@ -32,7 +32,7 @@ proxy=$(ask "是否添加代理性能优化? (如为联发科 CPU 必须选择 O
 UNICODE_BYPASS=$(ask "是否添加Unicode零宽绕过修复补丁(高内核版本不推荐开启, 建议使用 https://t.me/real5ec1cff/271 无痛修复) (On/Off)" "On")
 CVE_2026_43499=$(ask "是否应用 CVE-2026-43499 rtmutex 修复补丁? (On/Off)" "On")
 LXC=$(ask "是否启用 LXC 容器支持? (打开 PID/USER/IPC 命名空间与 cgroup 等容器必需项) (On/Off)" "Off")
-DROIDSPACES=$(ask "是否启用 Droidspaces 容器支持? (自动打 KABI 补丁并开启 SYSVIPC/命名空间, 与 LXC 可叠加) (On/Off)" "Off")
+DROIDSPACES=$(ask "是否启用 Droidspaces 容器支持? (自动打 KABI 补丁并开启 SYSVIPC/命名空间; 与 LXC 同时开会破坏 KABI, 建议二选一) (On/Off)" "Off")
 
 clear
 echo ""
@@ -339,6 +339,9 @@ if [ "$lz4kd" = "On" ]; then
   patch -p1 -F 3 < lz4k_oplus.patch || true
 fi
 if [ "$DROIDSPACES" = "On" ]; then
+  if [ "$LXC" = "On" ]; then
+    echo "⚠️ 已同时启用 LXC：LXC 追加的 CGROUP_PIDS/CFS_BANDWIDTH 会改动 cgroup 与调度器结构体布局，可能破坏 KABI，建议二选一"
+  fi
   echo "🐳 正在应用 Droidspaces 内核补丁..."
   DS_DIR="$REPO_ROOT/droidspaces"
   # 候选按 ABI 安全性排序：优先复用 android_kabi_reserved 槽位（CRC 与真实布局都不变），

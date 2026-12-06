@@ -530,6 +530,12 @@ jobs:
           set -eo pipefail
           cd kernel_workspace/kernel_platform/common
 
+          # CGROUP_PIDS/CFS_BANDWIDTH 会改变 cgroup 与调度器结构体布局，Droidspaces 没有对应补丁，
+          # 和 LXC 开关同时开会破坏 KABI，这里只警告不阻断（由使用者自行取舍）
+          if [ "${{ github.event.inputs.LXC }}" == "On" ]; then
+            echo "⚠️ 已同时启用 LXC：LXC 追加的 CGROUP_PIDS/CFS_BANDWIDTH 会改动 cgroup 与调度器结构体布局，可能破坏 KABI，建议与 Droidspaces 二选一"
+          fi
+
           DS_DIR="$GITHUB_WORKSPACE/droidspaces"
           ANDROID_VER="${{ github.event.inputs.ANDROID_VERSION }}"
           KERNEL_VER="${{ github.event.inputs.KERNEL_VERSION }}"
