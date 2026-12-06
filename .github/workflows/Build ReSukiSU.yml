@@ -636,7 +636,9 @@ jobs:
           echo "⚙️ 正在配置内核编译选项..."
           
           echo "📦 启用 KSU 支持..."
-          curl -L -o resukisu_setup.bin https://github.com/Xiaomichael/OnePlus-Actions/raw/Build/script/resukisu_setup.bin
+          # 用本仓库自带的脚本：上游 raw 链接已失效（返回 404 HTML，执行时报
+          # `syntax error near unexpected token`），且构建不应依赖另一个仓库的在线状态
+          cp "$GITHUB_WORKSPACE/script/resukisu_setup.bin" .
           chmod +x resukisu_setup.bin
           ./resukisu_setup.bin
           rm -rf ./resukisu_setup.bin

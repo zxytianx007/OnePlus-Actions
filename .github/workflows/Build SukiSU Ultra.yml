@@ -311,7 +311,8 @@ jobs:
           
           cd KernelSU
           echo "⬇️ 下载SukiSU设置工具..."
-          curl -L -o sukisu_setup.bin https://github.com/Xiaomichael/OnePlus-Actions/raw/Build/script/sukisu_setup.bin
+          # 用本仓库自带的脚本，避免上游 raw 链接失效时把 404 HTML 当脚本执行
+          cp "$GITHUB_WORKSPACE/script/sukisu_setup.bin" .
           chmod +x sukisu_setup.bin
           
           ./sukisu_setup.bin
