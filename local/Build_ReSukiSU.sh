@@ -352,7 +352,8 @@ if [ "$DROIDSPACES" = "On" ]; then
       EXTRA_PATCHES=""
       ;;
     android12-5.10)
-      # 实验：优先 bypass 方案（__GENKSYMS__ 守卫，CRC 不变），对齐 WildKernels 在 5.10 的实测
+      # 5.10 实测结论：WildKernels 的 bypass 方案（__GENKSYMS__ 守卫，KMI CRC 不变）在 Ace Pro 上可开机；
+      # 槽位方案 6_7_8 理论布局零变化，但真机刷入不开机，故 5.10 一律优先 bypass。
       SYSVIPC_CANDIDATES="fix_sysvipc_kabi_bypass_a16-6.12_below.patch fix_sysvipc_kabi_6_7_8.patch"
       EXTRA_PATCHES="fix_abi_padding_for_posix_mqueue.patch"
       ;;
