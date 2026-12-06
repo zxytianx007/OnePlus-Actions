@@ -623,7 +623,7 @@ jobs:
             echo "✅ OGKI转换GKI_patch完成"
           fi
           
-      - name: "\U0001F527 Fix preinit macro | 修复 SukiSU-Nova 宏重定义"
+      - name: "🔧 Fix preinit macro | 修复 SukiSU-Nova 宏重定义"
         run: |
           set -e
           # 上游 drivers/kernelsu/Makefile 在 ./usr/include 缺失时会传 -DKSU_NO_PREINIT 1，
@@ -636,7 +636,7 @@ jobs:
           do
             [ -f "$f" ] || continue
             if grep -q '^#ifndef KSU_NO_PREINIT' "$f"; then
-              echo "\u2139\ufe0f $f 已有保护，跳过"
+              echo "ℹ️ $f 已有保护，跳过"
               continue
             fi
             if grep -q '^#define KSU_NO_PREINIT$' "$f"; then
@@ -645,7 +645,7 @@ jobs:
               fixed=1
             fi
           done
-          [ "$fixed" = "1" ] || echo "\u2139\ufe0f 未发现需要修复的 preinit.h"
+          [ "$fixed" = "1" ] || echo "ℹ️ 未发现需要修复的 preinit.h"
       - name: "⚙️ Configure Kernel Options | 配置内核选项"
         run: |
           cd kernel_workspace/kernel_platform
