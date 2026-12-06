@@ -626,26 +626,28 @@ jobs:
       - name: "🔧 Fix preinit macro | 修复 SukiSU-Nova 宏重定义"
         run: |
           set -e
-          # 上游 drivers/kernelsu/Makefile 在 ./usr/include 缺失时会传 -DKSU_NO_PREINIT 1，
-          # 而 preinit/common/preinit.h 又无条件 #define KSU_NO_PREINIT，
-          # clang 12 把宏重定义当 -Werror。加 include guard 让两种写法共存（幂等）。
+          # 上游 preinit.h 在 !CONFIG_ARM64 || !KSU_CAN_USE_JUMP_LABEL 时会写
+          #   #define KSU_NO_PREINIT        (无值)
+          # 而 drivers/kernelsu/Makefile 在 usr/include 缺失时传 -DKSU_NO_PREINIT,
+          # 预处理后等价 #define KSU_NO_PREINIT 1。两者 token 不同，clang -Werror 直接报
+          # macro redefined。把源码定义对齐成 1，重定义即合法（C 标准允许相同定义）。
           fixed=0
           for f in \
             kernel_workspace/kernel_platform/common/drivers/kernelsu/preinit/common/preinit.h \
             kernel_workspace/kernel_platform/KernelSU/kernel/preinit/common/preinit.h
           do
             [ -f "$f" ] || continue
-            if grep -q '^#ifndef KSU_NO_PREINIT' "$f"; then
-              echo "ℹ️ $f 已有保护，跳过"
-              continue
-            fi
             if grep -q '^#define KSU_NO_PREINIT$' "$f"; then
-              sed -i 's/^#define KSU_NO_PREINIT$/#ifndef KSU_NO_PREINIT\n#define KSU_NO_PREINIT\n#endif/' "$f"
-              echo "\U0001F527 已为 $f 加 include guard"
+              sed -i 's/^#define KSU_NO_PREINIT$/#define KSU_NO_PREINIT 1/' "$f"
+              echo "🔧 已对齐 $f 的 KSU_NO_PREINIT 定义"
               fixed=1
+            elif grep -q '^#define KSU_NO_PREINIT 1$' "$f"; then
+              echo "ℹ️ $f 已对齐，跳过"
+            else
+              echo "ℹ️ $f 无需处理"
             fi
           done
-          [ "$fixed" = "1" ] || echo "ℹ️ 未发现需要修复的 preinit.h"
+          [ "$fixed" = "1" ] || echo "ℹ️ 未发现裸 #define KSU_NO_PREINIT"
       - name: "⚙️ Configure Kernel Options | 配置内核选项"
         run: |
           cd kernel_workspace/kernel_platform
