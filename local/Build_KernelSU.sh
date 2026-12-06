@@ -31,6 +31,7 @@ bbg=$(ask "是否启用 Baseband-Guard 基带防护? (On/Off)" "On")
 proxy=$(ask "是否添加代理性能优化? (如为联发科 CPU 必须选择 Off) (On/Off)" "On")
 UNICODE_BYPASS=$(ask "是否添加Unicode零宽绕过修复补丁(高内核版本不推荐开启, 建议使用 https://t.me/real5ec1cff/271 无痛修复) (On/Off)" "On")
 CVE_2026_43499=$(ask "是否应用 CVE-2026-43499 rtmutex 修复补丁? (On/Off)" "On")
+DROIDSPACES=$(ask "是否启用 Droidspaces 容器支持? (自动打 KABI 补丁并开启 SYSVIPC/命名空间; 与 LXC 同时开会破坏 KABI, 建议二选一) (On/Off)" "Off")
 
 clear
 echo ""
@@ -48,6 +49,7 @@ echo "是否启用 Baseband-Guard  : $bbg"
 echo "是否启用代理优化          : $proxy"
 echo "是否启用 Unicode 绕过修复 : $UNICODE_BYPASS"
 echo "是否应用 CVE-2026-43499 : $CVE_2026_43499"
+echo "是否启用 Droidspaces 支持 : $DROIDSPACES"
 echo "================================================="
 read -p "按回车键开始构建流程..."
 clear
@@ -166,6 +168,8 @@ git clone https://github.com/ShirkNeko/SukiSU_patch.git
 
 cd kernel_platform
 echo "📝 正在复制补丁文件..."
+# 原来这里少了 if 包裹，直接是 cp 三连 + 结尾的 fi，脚本根本跑不起来
+if [ "$SUSFS" == "On" ]; then
   cp ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-${ANDROID_VERSION}-${KERNEL_VERSION}.patch ./common/
   cp ../susfs4ksu/kernel_patches/fs/* ./common/fs/
   cp ../susfs4ksu/kernel_patches/include/linux/* ./common/include/linux/
@@ -335,6 +339,69 @@ if [ "$lz4kd" = "On" ]; then
   cp ../../SukiSU_patch/other/zram/zram_patch/${KERNEL_VERSION}/lz4k_oplus.patch ./
   patch -p1 -F 3 < lz4k_oplus.patch || true
 fi
+if [ "$DROIDSPACES" = "On" ]; then
+  echo "🐳 正在应用 Droidspaces 内核补丁..."
+  DS_DIR="$REPO_ROOT/droidspaces"
+  # 候选按 ABI 安全性排序：优先复用 android_kabi_reserved 槽位（CRC 与真实布局都不变），
+  # 槽位被 OEM 树占满时才退到 __GENKSYMS__ 守卫方案（CRC 不变但字段偏移整体后移）。
+  case "${ANDROID_VERSION}-${KERNEL_VERSION}" in
+    android16-6.12)
+      SYSVIPC_CANDIDATES="fix_sysvipc_kabi_a16-6.12.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+      EXTRA_PATCHES=""
+      ;;
+    android12-5.10)
+      # 5.10 GKI 的槽 1 被 ANDROID_KABI_USE(1, pf_io_worker) 占用，可用槽为 6/7/8
+      SYSVIPC_CANDIDATES="fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+      EXTRA_PATCHES="fix_abi_padding_for_posix_mqueue.patch"
+      ;;
+    android13-5.15|android14-6.1|android15-6.6|android14-6.6)
+      SYSVIPC_CANDIDATES="fix_sysvipc_kabi_3_4_5.patch fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+      EXTRA_PATCHES=""
+      ;;
+    *)
+      SYSVIPC_CANDIDATES="fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_1_2_3.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+      EXTRA_PATCHES=""
+      ;;
+  esac
+
+  # 用 --dry-run -F 0 实测选型：fuzz 会把别的内核版本的上下文硬塞进来
+  SYSVIPC_PATCH=""
+  for candidate in $SYSVIPC_CANDIDATES; do
+    if [ ! -f "$DS_DIR/$candidate" ]; then
+      echo "⚠️ 候选补丁缺失，跳过: $candidate"
+      continue
+    fi
+    if patch -p1 --dry-run --forward -F 0 < "$DS_DIR/$candidate" >/dev/null 2>&1; then
+      SYSVIPC_PATCH="$candidate"
+      break
+    fi
+    echo "⚠️ 候选补丁上下文不匹配，跳过: $candidate"
+  done
+  if [ -z "$SYSVIPC_PATCH" ]; then
+    echo "❌ 没有任何 sysvipc KABI 补丁能匹配当前内核树" >&2
+    exit 1
+  fi
+  echo "📦 SYSVIPC KABI 补丁: $SYSVIPC_PATCH"
+  if [ -n "$EXTRA_PATCHES" ]; then
+    echo "📦 附加 ABI padding 补丁: $EXTRA_PATCHES"
+  fi
+  for p in $SYSVIPC_PATCH $EXTRA_PATCHES 0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch; do
+    if [ ! -f "$DS_DIR/$p" ]; then
+      echo "❌ 缺少补丁文件: $DS_DIR/$p" >&2
+      exit 1
+    fi
+    echo "🔧 正在应用 $p"
+    patch -p1 -F 0 < "$DS_DIR/$p"
+  done
+  grep -q "sysvsem" include/linux/sched.h || { echo "❌ sched.h 未包含 sysvsem 字段" >&2; exit 1; }
+  if echo "$SYSVIPC_PATCH" | grep -q "bypass"; then
+    grep -q "__GENKSYMS__" include/linux/sched.h || { echo "❌ bypass 方案缺少 __GENKSYMS__ 守卫" >&2; exit 1; }
+  else
+    grep -qE "ANDROID_KABI_USE\([0-9]+, struct sysv_sem" include/linux/sched.h || { echo "❌ 槽位方案未生成 ANDROID_KABI_USE(n, struct sysv_sem)" >&2; exit 1; }
+  fi
+  grep -q "ghost" kernel/pid.c || { echo "❌ pid.c 未应用 ghost task 补丁" >&2; exit 1; }
+  echo "✅ Droidspaces 补丁应用完成"
+fi
 echo "✅ 所有补丁应用完成"
 cd ../..
 
@@ -375,6 +442,25 @@ echo "CONFIG_KSU=y" >> "$DEFCONFIG_PATH"
 echo "⚡ 添加对 Mountify 的支持"
 echo "CONFIG_TMPFS_XATTR=y" >> "$DEFCONFIG_PATH"
 echo "CONFIG_TMPFS_POSIX_ACL=y" >> "$DEFCONFIG_PATH"
+
+if [ "$DROIDSPACES" = "On" ]; then
+  echo "🐳 启用 Droidspaces 容器支持..."
+  cat <<EOT >> "$DEFCONFIG_PATH"
+CONFIG_SYSVIPC=y
+CONFIG_SYSVIPC_SYSCTL=y
+CONFIG_DEVTMPFS=y
+CONFIG_PID_NS=y
+CONFIG_IPC_NS=y
+CONFIG_USER_NS=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_MACVLAN=y
+CONFIG_IP_NF_TARGET_REJECT=y
+CONFIG_IP6_NF_TARGET_REJECT=y
+CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
+CONFIG_NETFILTER_XT_TARGET_LOG=y
+CONFIG_NETFILTER_XT_MATCH_RECENT=y
+EOT
+fi
 
 if [ "$SUSFS" == "On" ]; then
   echo "⚡ 配置 SUSFS 中..."

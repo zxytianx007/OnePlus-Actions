@@ -158,7 +158,7 @@ on:
         default: 'Off'
 
       DROIDSPACES:
-        description: "是否启用Droidspaces容器支持(自动打KABI补丁并开启SYSVIPC/命名空间/veth需求项, 与LXC可叠加)"
+        description: "是否启用Droidspaces容器支持(自动打KABI补丁并开启SYSVIPC/命名空间; 与LXC同时开启会破坏KABI, 建议二选一)"
         required: true
         type: choice
         options:
@@ -799,7 +799,6 @@ jobs:
             exit 1
           fi
 
-          MISSING=0
           MISSING=0
           for c in SYSVIPC PID_NS IPC_NS USER_NS POSIX_MQUEUE DEVTMPFS MACVLAN IP_NF_TARGET_REJECT IP6_NF_TARGET_REJECT NETFILTER_XT_MATCH_ADDRTYPE NETFILTER_XT_TARGET_LOG NETFILTER_XT_MATCH_RECENT; do
             if grep -qx "CONFIG_$c=y" out_dscheck/.config; then

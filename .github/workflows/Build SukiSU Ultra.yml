@@ -157,6 +157,15 @@ on:
           - 'Off'
         default: 'On'
          
+      DROIDSPACES:
+        description: "是否启用Droidspaces容器支持(自动打KABI补丁并开启SYSVIPC/命名空间; 与LXC同时开启会破坏KABI, 建议二选一)"
+        required: true
+        type: choice
+        options:
+          - 'On'
+          - 'Off'
+        default: 'Off'
+
 jobs:
   build:
     name: For ${{ github.event.inputs.FEIL }} KPM ${{ github.event.inputs.KPM }} lz4kd ${{ github.event.inputs.lz4kd }} SUSFS ${{ github.event.inputs.SUSFS }}
@@ -500,6 +509,90 @@ jobs:
 
           echo "✅ 所有补丁应用完成"
 
+      - name: "🐳 Setup Droidspaces | 配置 Droidspaces 支持"
+        if: ${{ github.event.inputs.DROIDSPACES == 'On' }}
+        run: |
+          set -eo pipefail
+          cd kernel_workspace/kernel_platform/common
+
+          # CGROUP_PIDS/CFS_BANDWIDTH 会改变 cgroup 与调度器结构体布局，Droidspaces 没有对应补丁，
+          # 和 LXC 开关同时开会破坏 KABI，这里只警告不阻断（由使用者自行取舍）
+          if [ "${{ github.event.inputs.LXC }}" == "On" ]; then
+            echo "⚠️ 已同时启用 LXC：LXC 追加的 CGROUP_PIDS/CFS_BANDWIDTH 会改动 cgroup 与调度器结构体布局，可能破坏 KABI，建议与 Droidspaces 二选一"
+          fi
+
+          DS_DIR="$GITHUB_WORKSPACE/droidspaces"
+          ANDROID_VER="${{ github.event.inputs.ANDROID_VERSION }}"
+          KERNEL_VER="${{ github.event.inputs.KERNEL_VERSION }}"
+
+          echo "🐳 正在为 ${ANDROID_VER}-${KERNEL_VER} 选择 Droidspaces 补丁..."
+
+          # 候选按 ABI 安全性排序：优先复用 android_kabi_reserved 槽位（genksyms CRC 与
+          # task_struct 真实布局都不变），只有槽位被 OEM 树占满时才退到 __GENKSYMS__
+          # 守卫方案（CRC 不变但字段偏移整体后移，会波及厂家预编译模块）。
+          case "${ANDROID_VER}-${KERNEL_VER}" in
+            android16-6.12)
+              SYSVIPC_CANDIDATES="fix_sysvipc_kabi_a16-6.12.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+              EXTRA_PATCHES=""
+              ;;
+            android12-5.10)
+              # 5.10 GKI 的槽 1 被 ANDROID_KABI_USE(1, pf_io_worker) 占用，可用槽为 6/7/8
+              SYSVIPC_CANDIDATES="fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+              EXTRA_PATCHES="fix_abi_padding_for_posix_mqueue.patch"
+              ;;
+            android13-5.15|android14-6.1|android15-6.6|android14-6.6)
+              SYSVIPC_CANDIDATES="fix_sysvipc_kabi_3_4_5.patch fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+              EXTRA_PATCHES=""
+              ;;
+            *)
+              SYSVIPC_CANDIDATES="fix_sysvipc_kabi_6_7_8.patch fix_sysvipc_kabi_1_2_3.patch fix_sysvipc_kabi_bypass_a16-6.12_below.patch"
+              EXTRA_PATCHES=""
+              ;;
+          esac
+
+          # 用 --dry-run -F 0 实测选型：fuzz 会把别的内核版本的上下文硬塞进来，必须为 0
+          SYSVIPC_PATCH=""
+          for candidate in $SYSVIPC_CANDIDATES; do
+            if [ ! -f "$DS_DIR/$candidate" ]; then
+              echo "⚠️ 候选补丁缺失，跳过: $candidate"
+              continue
+            fi
+            if patch -p1 --dry-run --forward -F 0 < "$DS_DIR/$candidate" >/dev/null 2>&1; then
+              SYSVIPC_PATCH="$candidate"
+              break
+            fi
+            echo "⚠️ 候选补丁上下文不匹配，跳过: $candidate"
+          done
+          if [ -z "$SYSVIPC_PATCH" ]; then
+            echo "❌ 没有任何 sysvipc KABI 补丁能匹配当前内核树" >&2
+            exit 1
+          fi
+
+          echo "📦 SYSVIPC KABI 补丁: $SYSVIPC_PATCH"
+          if [ -n "$EXTRA_PATCHES" ]; then
+            echo "📦 附加 ABI padding 补丁: $EXTRA_PATCHES"
+          fi
+
+          for p in $SYSVIPC_PATCH $EXTRA_PATCHES 0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch; do
+            if [ ! -f "$DS_DIR/$p" ]; then
+              echo "❌ 缺少补丁文件: $DS_DIR/$p" >&2
+              exit 1
+            fi
+            echo "🔧 正在应用 $p"
+            patch -p1 -F 0 < "$DS_DIR/$p"
+          done
+
+          echo "🔍 校验补丁结果..."
+          grep -q "sysvsem" include/linux/sched.h || { echo "❌ sched.h 未包含 sysvsem 字段" >&2; exit 1; }
+          if echo "$SYSVIPC_PATCH" | grep -q "bypass"; then
+            grep -q "__GENKSYMS__" include/linux/sched.h || { echo "❌ bypass 方案缺少 __GENKSYMS__ 守卫，KMI CRC 会变化" >&2; exit 1; }
+          else
+            grep -qE "ANDROID_KABI_USE\([0-9]+, struct sysv_sem" include/linux/sched.h || { echo "❌ 槽位方案未生成 ANDROID_KABI_USE(n, struct sysv_sem)" >&2; exit 1; }
+          fi
+          grep -q "ghost" kernel/pid.c || { echo "❌ pid.c 未应用 ghost task 补丁" >&2; exit 1; }
+
+          echo "✅ Droidspaces 补丁应用完成"
+
       - name: "⚙️ Apply SCHED Patch | 应用风驰补丁"
         if: ${{ github.event.inputs.KERNEL_VERSION == '6.6' }}
         run: |
@@ -565,6 +658,22 @@ jobs:
           echo "CONFIG_TMPFS_XATTR=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_TMPFS_POSIX_ACL=y" >> ./common/arch/arm64/configs/gki_defconfig
 
+          if [ "${{ github.event.inputs.DROIDSPACES }}" == "On" ]; then
+            echo "🐳 启用 Droidspaces 容器支持..."
+            echo "CONFIG_SYSVIPC=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_SYSVIPC_SYSCTL=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_DEVTMPFS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_PID_NS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_IPC_NS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_USER_NS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_POSIX_MQUEUE=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_MACVLAN=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_IP_NF_TARGET_REJECT=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_IP6_NF_TARGET_REJECT=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_NETFILTER_XT_TARGET_LOG=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_NETFILTER_XT_MATCH_RECENT=y" >> ./common/arch/arm64/configs/gki_defconfig
+          fi
           if [ "${{ github.event.inputs.bbg }}" == "On" ] && [ "${{ github.event.inputs.KPM }}" == "Off" ]; then
             echo "⚡ 配置 BBG 中..."
             echo 'CONFIG_BBG=y' >> ./common/arch/arm64/configs/gki_defconfig
@@ -637,6 +746,47 @@ jobs:
           sed -i 's/check_defconfig//' ./common/build.config.gki
           echo "✅ 内核配置更新完成"
           
+      - name: "🔍 Verify Droidspaces Config | 校验 Droidspaces 配置生效"
+        if: ${{ github.event.inputs.DROIDSPACES == 'On' }}
+        run: |
+          cd kernel_workspace/kernel_platform/common
+          echo "🔍 合并 gki_defconfig 以验证 Droidspaces 依赖是否真正满足..."
+          rm -rf out_dscheck
+          if ! make ARCH=arm64 O=out_dscheck gki_defconfig > /tmp/ds_defconfig.log 2>&1; then
+            echo "❌ gki_defconfig 合并失败" >&2
+            tail -40 /tmp/ds_defconfig.log >&2
+            exit 1
+          fi
+
+          MISSING=0
+          for c in SYSVIPC PID_NS IPC_NS USER_NS POSIX_MQUEUE DEVTMPFS MACVLAN IP_NF_TARGET_REJECT IP6_NF_TARGET_REJECT NETFILTER_XT_MATCH_ADDRTYPE NETFILTER_XT_TARGET_LOG NETFILTER_XT_MATCH_RECENT; do
+            if grep -qx "CONFIG_$c=y" out_dscheck/.config; then
+              echo "  ✅ CONFIG_$c=y"
+            else
+              echo "  ❌ CONFIG_$c 未生效(依赖缺失或被覆盖)" >&2
+              MISSING=1
+            fi
+          done
+
+          # KABI 预留槽是 sysvipc 补丁的载体：drivers/android/Kconfig 里 default y，
+          # 一旦被关，槽位方案会退化成"字段真插入"，导出的符号 CRC 随之改变。
+          if grep -qx "CONFIG_ANDROID_KABI_RESERVE=y" out_dscheck/.config; then
+            echo "  ✅ CONFIG_ANDROID_KABI_RESERVE=y"
+          else
+            echo "  ❌ CONFIG_ANDROID_KABI_RESERVE 未开启，sysvipc KABI 槽位方案失效" >&2
+            MISSING=1
+          fi
+
+          echo "--- 相关配置行 ---"
+          grep -E "^CONFIG_(SYSVIPC|PID_NS|IPC_NS|USER_NS|POSIX_MQUEUE|DEVTMPFS|MACVLAN|NETFILTER_XT_MATCH_ADDRTYPE|ANDROID_KABI_RESERVE)" out_dscheck/.config || true
+
+          rm -rf out_dscheck
+          if [ "$MISSING" = "1" ]; then
+            echo "❌ Droidspaces 必需配置未全部生效, 中止构建以免产出不可用内核" >&2
+            exit 1
+          fi
+          echo "✅ Droidspaces 配置校验通过"
+
       - name: "🔨 Build Kernel | 编译内核"
         run: |
           echo "🏗️ 开始内核编译..."
